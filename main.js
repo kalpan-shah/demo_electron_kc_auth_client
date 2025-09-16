@@ -42,7 +42,14 @@ if (!gotTheLock) {
     });
 
     // === Register custom protocol ===
-    app.setAsDefaultProtocolClient('myapp');
+    // For development, you might need to specify the executable path
+    if (process.env.NODE_ENV === 'development') {
+        // In development, point to electron executable
+        app.setAsDefaultProtocolClient('myapp', process.execPath, [path.resolve(process.argv[1])]);
+    } else {
+        // In production
+        app.setAsDefaultProtocolClient('myapp');
+    }
 
     // Main Window - Main Process
     const createMainWindow = () => {
