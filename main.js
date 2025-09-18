@@ -3,55 +3,39 @@
 const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const path = require('path');
 const { Issuer, generators } = require('openid-client')
+const express = require('express');
+const http = require('http');
 
 require('dotenv').config();
-
-// --- Keycloak Config ---
-
-const keycloakConfig = {
-    issuer: process.env.KC_URL,
-    client_id: process.env.CLIENT_ID,
-    redirect_uri: process.env.REDIRECT_URI, // should be myapp://callback
-    scope: 'openid profile email'
-};
 
 let openidClient = null;
 let tokenSet = null;
 let mainWindow = null;
-let code_verifier = null; // Store this for the callback
+let code_verifier = null;
+let localServer = null;
+let serverPort = null;
 
-// === CRITICAL: Make this a single instance app ===
+// Keycloak Config (will be updated with dynamic port)
+const keycloakConfig = {
+    issuer: process.env.KC_URL,
+    client_id: process.env.CLIENT_ID,
+    scope: 'openid profile email'
+};
+
+// === Make this a single instance app ===
 const gotTheLock = app.requestSingleInstanceLock();
 
 if (!gotTheLock) {
     app.quit();
 } else {
-    // Handle second instance attempts
     app.on('second-instance', (event, commandLine, workingDirectory) => {
-        // Someone tried to run a second instance, focus our window instead
         if (mainWindow) {
             if (mainWindow.isMinimized()) mainWindow.restore();
             mainWindow.focus();
         }
-
-        // Handle protocol URL from second instance
-        const url = commandLine.find(arg => arg.startsWith('myapp://'));
-        if (url) {
-            handleProtocolCallback(url);
-        }
     });
 
-    // === Register custom protocol ===
-    // For development, you might need to specify the executable path
-    if (process.env.NODE_ENV === 'development') {
-        // In development, point to electron executable
-        app.setAsDefaultProtocolClient('myapp', process.execPath, [path.resolve(process.argv[1])]);
-    } else {
-        // In production
-        app.setAsDefaultProtocolClient('myapp');
-    }
-
-    // Main Window - Main Process
+    // Main Window
     const createMainWindow = () => {
         mainWindow = new BrowserWindow({
             width: 800,
@@ -64,14 +48,16 @@ if (!gotTheLock) {
         });
 
         mainWindow.loadFile('index.html');
-        // mainWindow.webContents.openDevTools(); // Uncomment for debugging
-
         return mainWindow;
     };
 
     app.whenReady().then(async () => {
+        // Find available port
+        serverPort = await findAvailablePort(3000);
+        keycloakConfig.redirect_uri = `http://localhost:${serverPort}/callback`;
+
         // Discover Keycloak's endpoints
-        console.log('Discovered Keycloak issuer:', keycloakConfig.issuer);
+        console.log('Using redirect URI:', keycloakConfig.redirect_uri);
         const keycloakIssuer = await Issuer.discover(keycloakConfig.issuer);
 
         // Initialize the client
@@ -79,7 +65,7 @@ if (!gotTheLock) {
             client_id: keycloakConfig.client_id,
             redirect_uris: [keycloakConfig.redirect_uri],
             response_types: ['code'],
-            token_endpoint_auth_method: 'none', // Required for public clients
+            token_endpoint_auth_method: 'none',
         });
 
         createMainWindow();
@@ -87,85 +73,37 @@ if (!gotTheLock) {
         app.on('activate', () => {
             if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
         });
-
-        // Handle protocol on app launch (if app was closed)
-        const argv = process.argv;
-        const protocolUrl = argv.find(arg => arg.startsWith('myapp://'));
-        if (protocolUrl) {
-            handleProtocolCallback(protocolUrl);
-        }
     });
-
-    // === Handle protocol URLs ===
-    // For macOS
-    app.on('open-url', (event, url) => {
-        event.preventDefault();
-        handleProtocolCallback(url);
-    });
-
-    // For Windows/Linux (handled in second-instance and app.whenReady)
 }
 
 app.on('window-all-closed', () => {
+    if (localServer) {
+        localServer.close();
+    }
     if (process.platform !== 'darwin') app.quit();
 });
 
-// === Protocol Callback Handler ===
-async function handleProtocolCallback(url) {
-    console.log('Received protocol callback:', url);
-
-    if (!url.startsWith('myapp://callback')) {
-        return;
-    }
-
-    if (!code_verifier) {
-        console.error('No code_verifier found. Authentication flow may have been interrupted.');
-        return;
-    }
-
-    try {
-        // Parse the URL to extract parameters
-        const urlObj = new URL(url);
-        const params = Object.fromEntries(urlObj.searchParams);
-
-        console.log('Callback params:', params);
-
-        // Exchange code for tokens
-        tokenSet = await openidClient.callback(
-            keycloakConfig.redirect_uri,
-            params,
-            { code_verifier }
-        );
-
-        // Get user info
-        const userInfo = await openidClient.userinfo(tokenSet.access_token);
-        console.log('Authentication successful:', userInfo);
-
-        // Clear the code_verifier
-        code_verifier = null;
-
-        // Notify the renderer process
-        if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('auth-success', userInfo);
-
-            // Bring window to front
-            if (mainWindow.isMinimized()) mainWindow.restore();
-            mainWindow.focus();
-        }
-
-    } catch (error) {
-        console.error('Authentication callback error:', error);
-        code_verifier = null; // Clear on error
-
-        if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('auth-error', error.message);
-        }
-    }
+// Find available port
+function findAvailablePort(startPort) {
+    return new Promise((resolve, reject) => {
+        const server = http.createServer();
+        server.listen(startPort, (err) => {
+            if (err) {
+                server.listen(0, (err) => {
+                    if (err) reject(err);
+                    else {
+                        const port = server.address().port;
+                        server.close(() => resolve(port));
+                    }
+                });
+            } else {
+                server.close(() => resolve(startPort));
+            }
+        });
+    });
 }
 
-// --- Authentication Flow ---
-
-// 1. Start Login
+// Authentication Flow
 ipcMain.handle('login', async () => {
     try {
         code_verifier = generators.codeVerifier();
@@ -177,12 +115,75 @@ ipcMain.handle('login', async () => {
             code_challenge_method: 'S256',
         });
 
-        console.log('Opening auth URL:', authUrl);
+        console.log('Starting local server on port:', serverPort);
 
-        // Open the authorization URL in the user's default browser
-        await shell.openExternal(authUrl);
+        // Start local server
+        const app = express();
 
-        return { success: true, message: 'Browser opened for authentication' };
+        return new Promise((resolve, reject) => {
+            localServer = app.listen(serverPort, () => {
+                console.log(`Local server listening on port ${serverPort}`);
+            });
+
+            // Handle callback
+            app.get('/callback', async (req, res) => {
+                try {
+                    console.log('Received callback from Keycloak');
+                    const params = openidClient.callbackParams(req);
+                    tokenSet = await openidClient.callback(keycloakConfig.redirect_uri, params, { code_verifier });
+
+                    const userInfo = await openidClient.userinfo(tokenSet.access_token);
+
+                    // Send success response
+                    res.send(`
+                        <html>
+                            <head><title>Authentication Successful</title></head>
+                            <body style="font-family: Arial, sans-serif; text-align: center; padding: 50px;">
+                                <h1 style="color: green;">✓ Authentication Successful!</h1>
+                                <p>You can close this window and return to the app.</p>
+                                <script>
+                                    setTimeout(() => window.close(), 2000);
+                                </script>
+                            </body>
+                        </html>
+                    `);
+
+                    // Close server
+                    localServer.close(() => {
+                        console.log('Local server closed.');
+                        localServer = null;
+                    });
+
+                    // Focus main window
+                    if (mainWindow) {
+                        if (mainWindow.isMinimized()) mainWindow.restore();
+                        mainWindow.focus();
+                        mainWindow.webContents.send('auth-success', userInfo);
+                    }
+
+                    resolve(userInfo);
+                } catch (error) {
+                    console.error('Authentication callback error:', error);
+                    res.status(400).send(`
+                        <html>
+                            <body style="font-family: Arial, sans-serif; text-align: center; padding: 50px;">
+                                <h1 style="color: red;">Authentication Failed</h1>
+                                <p>Please try again.</p>
+                            </body>
+                        </html>
+                    `);
+
+                    if (localServer) {
+                        localServer.close();
+                        localServer = null;
+                    }
+                    reject(error);
+                }
+            });
+
+            // Open browser after server starts
+            shell.openExternal(authUrl);
+        });
 
     } catch (error) {
         console.error('Login initiation error:', error);
@@ -190,15 +191,15 @@ ipcMain.handle('login', async () => {
     }
 });
 
-// 3. Logout
+// Logout
 ipcMain.handle('logout', async () => {
     if (tokenSet?.id_token) {
         const logoutUrl = openidClient.endSessionUrl({
             id_token_hint: tokenSet.id_token,
         });
         await shell.openExternal(logoutUrl);
-        tokenSet = null; // Clear local tokens
-        code_verifier = null; // Clear code verifier
+        tokenSet = null;
+        code_verifier = null;
         return { success: true };
     }
     return { success: false, message: 'No active session.' };
