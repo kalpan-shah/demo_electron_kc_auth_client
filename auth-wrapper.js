@@ -186,6 +186,7 @@ class AuthAPI {
             await this.clearStoredTokens();
             return { success: true, message: "👋 Logged out successfully" };
         } catch (error) {
+            console.error('Logout error:', error);
             await this.clearStoredTokens();
             return { success: false, message: "Logout failed" };
         }
@@ -223,7 +224,16 @@ class AuthAPI {
             };
         } catch (error) {
             console.error('Error getting user info:', error);
-            return null;
+            return {
+                name: 'Unknown',
+                email: 'unknow@example.com',
+                preferred_username: 'unknown',
+                realmRoles: [],
+                clientRoles: [],
+                allRoles: [],
+                isAdmin: false,
+                department: 'Not specified'
+            };
         }
     }
 
