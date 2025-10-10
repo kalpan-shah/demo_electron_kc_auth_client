@@ -1,63 +1,257 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
-    <title>Electron Keycloak PKCE</title>
-    <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline';" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RBAC Application</title>
     <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
         body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-            padding: 20px;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
         }
 
         .container {
-            max-width: 600px;
-            margin: auto;
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+            padding: 40px;
+            max-width: 800px;
+            width: 90%;
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 30px;
             text-align: center;
         }
 
-        button {
-            font-size: 16px;
-            padding: 10px 20px;
-            margin: 10px;
-            cursor: pointer;
+        .auth-section {
+            text-align: center;
+            padding: 40px 0;
         }
 
-        #userInfo {
-            margin-top: 20px;
-            padding: 15px;
-            border: 1px solid #ccc;
-            border-radius: 5px;
-            background-color: #f9f9f9;
-            text-align: left;
-        }
-
-        #userInfo pre {
-            white-space: pre-wrap;
-            word-wrap: break-word;
-        }
-
-        .hidden {
+        .user-info {
             display: none;
+            background: #f8f9fa;
+            border-radius: 8px;
+            padding: 20px;
+            margin: 20px 0;
+        }
+
+        .user-info.active {
+            display: block;
+        }
+
+        .user-info h3 {
+            color: #667eea;
+            margin-bottom: 15px;
+        }
+
+        .info-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 10px;
+            border-bottom: 1px solid #e0e0e0;
+        }
+
+        .info-item:last-child {
+            border-bottom: none;
+        }
+
+        .roles {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .role-badge {
+            background: #667eea;
+            color: white;
+            padding: 5px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        button {
+            background: #667eea;
+            color: white;
+            border: none;
+            padding: 12px 30px;
+            border-radius: 5px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: all 0.3s;
+            margin: 10px;
+        }
+
+        button:hover {
+            background: #5568d3;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .feature-section {
+            display: none;
+            margin-top: 30px;
+        }
+
+        .feature-section.active {
+            display: block;
+        }
+
+        .feature-card {
+            background: #f8f9fa;
+            border-left: 4px solid #667eea;
+            padding: 20px;
+            margin: 15px 0;
+            border-radius: 5px;
+        }
+
+        .feature-card h4 {
+            color: #333;
+            margin-bottom: 10px;
+        }
+
+        .feature-card p {
+            color: #666;
+            line-height: 1.6;
+        }
+
+        .required-role {
+            display: inline-block;
+            background: #ffe0e0;
+            color: #c92a2a;
+            padding: 3px 8px;
+            border-radius: 3px;
+            font-size: 11px;
+            margin-left: 10px;
+        }
+
+        .access-denied {
+            background: #ffe0e0;
+            color: #c92a2a;
+            padding: 15px;
+            border-radius: 5px;
+            text-align: center;
+            margin: 20px 0;
+        }
+
+        .loading {
+            text-align: center;
+            color: #667eea;
+            padding: 20px;
         }
     </style>
 </head>
-
 <body>
     <div class="container">
-        <h1>Electron + Keycloak (PKCE)</h1>
-        <div id="login-view">
-            <p>You are not logged in.</p>
+        <h1>🔐 RBAC Application</h1>
+        
+        <!-- Auth Section -->
+        <div class="auth-section">
             <button id="loginBtn">Login with Keycloak</button>
+            <button id="logoutBtn" style="display: none;">Logout</button>
+            <button id="adminDashboardBtn" style="display: none; background: #28a745;">Admin Dashboard</button>
         </div>
-        <div id="user-view" class="hidden">
-            <p>Welcome!</p>
-            <div id="userInfo"></div>
-            <button id="logoutBtn">Logout</button>
+
+        <!-- User Info Section -->
+        <div id="userInfo" class="user-info">
+            <h3>👤 User Information</h3>
+            <div class="info-item">
+                <strong>Name:</strong>
+                <span id="userName"></span>
+            </div>
+            <div class="info-item">
+                <strong>Email:</strong>
+                <span id="userEmail"></span>
+            </div>
+            <div class="info-item">
+                <strong>Roles:</strong>
+                <div id="userRoles" class="roles"></div>
+            </div>
+        </div>
+
+        <!-- Feature Sections -->
+        
+        <!-- Admin Section -->
+        <div id="adminSection" class="feature-section">
+            <h2>🔧 Admin Panel <span class="required-role">Requires: admin</span></h2>
+            <div class="feature-card">
+                <h4>User Management</h4>
+                <p>Create, edit, and delete users. Assign roles and manage permissions.</p>
+                <button onclick="alert('Admin feature: User Management')">Manage Users</button>
+            </div>
+            <div class="feature-card">
+                <h4>System Configuration</h4>
+                <p>Configure system settings, integrations, and security policies.</p>
+                <button onclick="alert('Admin feature: System Config')">Configure System</button>
+            </div>
+        </div>
+
+        <!-- Manager Section -->
+        <div id="managerSection" class="feature-section">
+            <h2>📊 Manager Dashboard <span class="required-role">Requires: manager</span></h2>
+            <div class="feature-card">
+                <h4>Team Overview</h4>
+                <p>View team performance metrics and activity reports.</p>
+                <button onclick="alert('Manager feature: Team Overview')">View Reports</button>
+            </div>
+            <div class="feature-card">
+                <h4>Approve Requests</h4>
+                <p>Review and approve pending requests from team members.</p>
+                <button onclick="alert('Manager feature: Approve Requests')">View Requests</button>
+            </div>
+        </div>
+
+        <!-- User Section -->
+        <div id="userSection" class="feature-section">
+            <h2>📁 User Dashboard <span class="required-role">Requires: user</span></h2>
+            <div class="feature-card">
+                <h4>My Documents</h4>
+                <p>Access and manage your documents and files.</p>
+                <button onclick="alert('User feature: My Documents')">Open Documents</button>
+            </div>
+            <div class="feature-card">
+                <h4>Submit Request</h4>
+                <p>Submit requests for approval or assistance.</p>
+                <button onclick="alert('User feature: Submit Request')">New Request</button>
+            </div>
+        </div>
+
+        <!-- Viewer Section -->
+        <div id="viewerSection" class="feature-section">
+            <h2>👀 Viewer Mode <span class="required-role">Requires: viewer</span></h2>
+            <div class="feature-card">
+                <h4>Read-Only Access</h4>
+                <p>View public documents and reports in read-only mode.</p>
+                <button onclick="alert('Viewer feature: View Reports')">View Content</button>
+            </div>
+        </div>
+
+        <!-- Access Denied Message -->
+        <div id="accessDenied" class="access-denied" style="display: none;">
+            <h3>🚫 Access Denied</h3>
+            <p>You don't have any assigned roles. Please contact your administrator.</p>
         </div>
     </div>
+
     <script src="./renderer.js"></script>
 </body>
-
 </html>
