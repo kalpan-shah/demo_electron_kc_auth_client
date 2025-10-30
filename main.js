@@ -1,6 +1,6 @@
 const { app, BrowserWindow, ipcMain } = require("electron");
 const path = require("path");
-const { AuthAPI } = require('./auth-wrapper');
+const { TechCorpAuth } = require('wrapper');
 require('dotenv').config();
 
 let mainWindow;
@@ -29,7 +29,12 @@ async function createWindow() {
 
 app.whenReady().then(async () => {
     try {
-        auth = new AuthAPI();
+        auth = new TechCorpAuth({
+            issuer: process.env.KC_URL,
+            clientId: process.env.CLIENT_ID,
+            serverPort: 3000
+        });
+
         await auth.init();
         await createWindow();
 
@@ -60,7 +65,7 @@ ipcMain.handle('logout', async () => {
 });
 
 ipcMain.handle('get-user-info', async () => {
-    return await auth.getUserInfo();
+    return await auth.getUserInfo ? await auth.getUserInfo() : null;
 });
 
 ipcMain.handle('refresh-tokens', async () => {
@@ -71,9 +76,13 @@ ipcMain.handle('get-token-status', async () => {
     return await auth.getTokenStatus();
 });
 
+ipcMain.handle('get-access-token', async () => {
+    return auth.getAccessToken();
+});
+
 ipcMain.handle('check-auth-status', async () => {
     return {
-        isAuthenticated: auth.isTokenValid(),
+        isAuthenticated: auth.isAuthenticated ? auth.isAuthenticated() : false,
         tokenStatus: await auth.getTokenStatus()
     };
 });

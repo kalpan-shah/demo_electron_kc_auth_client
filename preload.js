@@ -7,4 +7,5 @@ contextBridge.exposeInMainWorld('electronAPI', {
     refreshTokens: () => ipcRenderer.invoke('refresh-tokens'),
     getTokenStatus: () => ipcRenderer.invoke('get-token-status'),
     checkAuthStatus: () => ipcRenderer.invoke('check-auth-status'),
+    getAccessToken: () => ipcRenderer.invoke('get-access-token'), 
 });
